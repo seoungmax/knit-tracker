@@ -84,7 +84,10 @@ body[data-mode=review] .band{border-bottom:1px solid #d6249f}
 #focus-head>.actions{margin-left:auto}
 #focus-prev,#focus-next{font-size:22px;min-width:52px!important}
 #focus-done{min-width:116px!important;background:var(--green);border-color:var(--green);color:#fff;font-weight:700;font-size:16px}
-#focus-dir{font-size:13px;color:var(--amber)}
+#focus-dir,#focus-face{font-size:13px;color:var(--amber)}
+#focus-dir:empty,#focus-face:empty{display:none}
+#focus-side{padding:3px 12px;border-radius:999px;font-size:15px;background:#dbe6ff;color:#1d3f9e;border:1.5px solid #3367e8}
+#focus-side.back{background:#ffe8c7;color:#8a4b00;border-color:#d98200}
 #focus-lines{max-height:30vh;max-height:30dvh;overflow-y:auto;overflow-x:hidden;margin-top:4px}
 .focus-line{display:flex;align-items:center;gap:6px;margin-top:3px}
 .focus-line canvas{display:block;flex:none}
@@ -159,7 +162,9 @@ details[open]>summary::before{content:"▾"}
   <section id="focus" aria-label="현재 단" hidden>
     <div id="focus-head">
       <button id="focus-title" type="button" title="도안에서 이 단 보기"></button>
+      <strong id="focus-side" hidden></strong>
       <span id="focus-dir" class="group"></span>
+      <span id="focus-face" class="group"></span>
       <span class="group actions">
         <button id="focus-current" type="button">지금 단</button>
         <button id="focus-prev" type="button" aria-label="이전 단 보기">‹</button>
@@ -185,7 +190,7 @@ details[open]>summary::before{content:"▾"}
       <summary>번호·방향 설정</summary>
       <div class="line"><label>1단 위치 <select id="number-from"><option value="bottom">아래부터</option><option value="top">위부터</option></select></label></div>
       <div class="line"><label><input id="restart" type="checkbox"> 구간마다 1단부터 번호 매기기</label></div>
-      <div class="line"><label><input id="alternate" type="checkbox"> 단마다 방향 번갈아</label></div>
+      <div class="line"><label><input id="alternate" type="checkbox"> 단마다 방향·겉안 번갈아 (원통뜨기는 끄기)</label></div>
       <div class="line"><button id="redetect" type="button">처음부터 다시 인식</button></div>
     </details>
   </div>
@@ -906,7 +911,7 @@ function toState(result, canvas, angle) {
       const dividers = new Set(c.dividers);
       return {
         x0: c.x0, x1: c.x1, pitch: c.pitch,
-        numberFrom: 'bottom', restart: true, alternate: true, dirs: {},
+        numberFrom: 'bottom', restart: true, alternate: true, dirs: {}, sides: {},
         rows: c.rows.map((r, i) => ({
           id: newId(), y0: c.bounds[i], y1: c.bounds[i + 1], left: r.left, right: r.right,
           reasons: r.reasons, done: false, breakAbove: dividers.has(i),
@@ -936,7 +941,11 @@ function numbering(chart) {
       const first = chart.dirs[s];
       let dir = null;
       if (first) dir = !chart.alternate || n % 2 === 1 ? first : (first === '→' ? '←' : '→');
-      info.set(row.id, { n, s, dir });
+      // 겉면·안면도 방향처럼 사용자가 고른 첫 단을 기준으로 합니다. (예전 저장분에는 sides가 없음)
+      const start = (chart.sides || {})[s];
+      let side = null;
+      if (start) side = !chart.alternate || n % 2 === 1 ? start : (start === '겉면' ? '안면' : '겉면');
+      info.set(row.id, { n, s, dir, side });
     });
   });
   return info;
@@ -1186,7 +1195,7 @@ function renderFocus(chart, info) {
   panel.hidden = mode !== 'check' || !pageData;
   if (panel.hidden) return;
   const row = currentRow(chart);
-  const { n, s, dir } = info.get(row.id);
+  const { n, s, dir, side } = info.get(row.id);
   const order = knitOrder(chart);
   const at = order.indexOf(row);
   const sections = sectionsOf(chart).length;
@@ -1194,19 +1203,25 @@ function renderFocus(chart, info) {
   const go = target => { focusId = target; render(); scrollToNext(true); };
   $('focus-title').textContent = `${sections > 1 ? `구간 ${s + 1} · ` : ''}${n}단 ${dir || ''}`;
   $('focus-title').onclick = () => scrollToNext(true);
-  // 방향을 아직 안 고른 구간에서만 바로 묻습니다. 바꾸기는 메뉴에서.
-  const ask = $('focus-dir');
-  ask.replaceChildren();
-  if (!dir) {
-    ask.append(el('span', '', '첫 단 방향?'));
-    ['←', '→'].forEach(d => {
-      const b = el('button', '', d);
+  const badge = $('focus-side');
+  badge.hidden = !side;
+  badge.textContent = side || '';
+  badge.className = side === '안면' ? 'back' : '';
+  // 방향·겉안을 아직 안 고른 구간에서만 바로 묻습니다. 바꾸기는 메뉴에서.
+  const question = (box, label, choices, name, choose) => {
+    box.replaceChildren();
+    if (!label) return;
+    box.append(el('span', '', label));
+    choices.forEach(value => {
+      const b = el('button', '', value);
       b.type = 'button';
-      b.setAttribute('aria-label', `이 구간 첫 단 ${d === '→' ? '오른쪽으로' : '왼쪽으로'}`);
-      b.onclick = () => { chart.dirs[s] = d; commit(); };
-      ask.append(b);
+      b.setAttribute('aria-label', `이 구간 첫 단 ${name(value)}`);
+      b.onclick = () => { choose(value); commit(); };
+      box.append(b);
     });
-  }
+  };
+  question($('focus-dir'), dir ? '' : '첫 단 방향?', ['←', '→'], d => d === '→' ? '오른쪽으로' : '왼쪽으로', d => { chart.dirs[s] = d; });
+  question($('focus-face'), side ? '' : '첫 단 면?', ['겉면', '안면'], v => v, v => { chart.sides = { ...chart.sides, [s]: v }; });
   const upcoming = nextRow(chart);
   $('focus-current').hidden = !upcoming || upcoming === row;
   $('focus-current').onclick = () => go(null);
@@ -1316,7 +1331,7 @@ function render() {
   }
 
   for (const row of chart.rows) {
-    const { n, s, dir } = info.get(row.id);
+    const { n, s, dir, side } = info.get(row.id);
     const top = row.y0 * zoom, height = (row.y1 - row.y0) * zoom;
     const flagged = row.reasons.length > 0;
     const cls = [row.done && 'done', flagged && 'low', next === row && 'next', selected === row.id && 'selected'].filter(Boolean).join(' ');
@@ -1329,7 +1344,7 @@ function render() {
     label.style.height = height + 'px';
     label.setAttribute('role', mode === 'check' ? 'checkbox' : 'button');
     if (mode === 'check') label.setAttribute('aria-checked', row.done);
-    label.setAttribute('aria-label', `${name}${dir ? (dir === '→' ? ' 오른쪽으로' : ' 왼쪽으로') : ''}${flagged ? ' (확인 필요)' : ''}`);
+    label.setAttribute('aria-label', `${name}${dir ? (dir === '→' ? ' 오른쪽으로' : ' 왼쪽으로') : ''}${side ? ' ' + side : ''}${flagged ? ' (확인 필요)' : ''}`);
     label.append(el('span', 'box', row.done ? '✓' : ''), el('span', 'num', String(n)), el('span', 'dir', dir || ''), el('span', 'warn', flagged ? '!' : ''));
     label.onclick = press;
     hoverable(label, row.id);
@@ -1443,6 +1458,17 @@ function renderSide(chart, info) {
     box.append(dir);
     if (!chart.dirs[s]) box.append(el('p', 'hint', '방향은 이미지로 확정할 수 없어요. 골라야 화살표가 표시됩니다.'));
 
+    const face = el('div', 'line');
+    face.append(el('span', '', '첫 단 면'));
+    ['겉면', '안면'].forEach(v => {
+      const current = (chart.sides || {})[s];
+      const b = el('button', current === v ? 'on' : '', v);
+      b.setAttribute('aria-label', `구간 ${s + 1} 첫 단 ${v}`);
+      b.onclick = () => { chart.sides = { ...chart.sides, [s]: current === v ? undefined : v }; commit(); };
+      face.append(b);
+    });
+    box.append(face);
+
     const all = el('div', 'line');
     const on = el('button', '', '구간 전체 체크'), off = el('button', '', '해제');
     on.onclick = () => setDone(rows, true);
@@ -1526,7 +1552,7 @@ function renderInspector(chart, info) {
     if (i > 0 && near) chart.rows[i - 1].y1 = near.y0;
     selected = null;
   }, chart.rows.length < 2));
-  line(button(row.breakAbove ? '윗선의 구간 나눔 해제' : '윗선에서 구간 나누기', () => { row.breakAbove = !row.breakAbove; chart.dirs = {}; }, i === 0),
+  line(button(row.breakAbove ? '윗선의 구간 나눔 해제' : '윗선에서 구간 나누기', () => { row.breakAbove = !row.breakAbove; chart.dirs = {}; chart.sides = {}; }, i === 0),
     button('이 행은 맞음', () => { row.reasons = []; }, !row.reasons.length));
 }
 
@@ -1614,7 +1640,7 @@ function zoomBy(factor) {
 }
 $('zoom-in').onclick = () => zoomBy(1.2);
 $('zoom-out').onclick = () => zoomBy(1 / 1.2);
-$('number-from').onchange = e => { activeChart().numberFrom = e.target.value; activeChart().dirs = {}; commit(); };
+$('number-from').onchange = e => { activeChart().numberFrom = e.target.value; activeChart().dirs = {}; activeChart().sides = {}; commit(); };
 $('restart').onchange = e => { activeChart().restart = e.target.checked; commit(); };
 $('alternate').onchange = e => { activeChart().alternate = e.target.checked; commit(); };
 $('redetect').onclick = () => {
