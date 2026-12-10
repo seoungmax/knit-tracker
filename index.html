@@ -78,7 +78,7 @@ body[data-mode=review] .band{border-bottom:1px solid #d6249f}
 .handle{position:absolute;height:7px;margin-top:-3.5px;cursor:ns-resize;touch-action:none;z-index:2}
 .handle::after{content:"";position:absolute;left:0;right:0;top:3px;border-top:1px solid #3367e8aa}
 .handle:hover::after{top:2px;border-top-width:3px}
-#focus,#review{flex:none;background:#fff;border-top:2px solid #3367e8;padding:8px 10px}
+#focus,#review{flex:none;background:#fff;border-top:2px solid #3367e8;padding:8px 14px 16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 #focus-head,.panel-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 #focus-title{border:0;padding:0 4px;font-size:17px;font-weight:700}
 #focus-head>.actions{margin-left:auto}
@@ -88,8 +88,9 @@ body[data-mode=review] .band{border-bottom:1px solid #d6249f}
 #focus-dir:empty,#focus-face:empty{display:none}
 #focus-side{padding:3px 12px;border-radius:999px;font-size:15px;background:#dbe6ff;color:#1d3f9e;border:1.5px solid #3367e8}
 #focus-side.back{background:#ffe8c7;color:#8a4b00;border-color:#d98200}
-#focus-lines{overflow-y:auto;overflow-x:hidden;margin-top:4px}
-.focus-line{display:flex;align-items:center;gap:6px;margin-top:3px}
+#focus-lines{display:flex;flex-direction:column;justify-content:safe center;overflow-y:auto;overflow-x:hidden;margin-top:4px}
+#focus:has(#focus-lines[hidden]) #focus-dir,#focus:has(#focus-lines[hidden]) #focus-face{display:none}
+.focus-line{flex:none;display:flex;align-items:center;gap:6px;margin-top:3px}
 .focus-line canvas{display:block;flex:none;max-width:calc(100% - 62px);height:auto}
 .focus-line.rtl{flex-direction:row-reverse}
 .cells{width:56px;flex:none;color:var(--muted);font-size:11px;text-align:right;white-space:nowrap}
@@ -166,6 +167,7 @@ details[open]>summary::before{content:"▾"}
       <span id="focus-dir" class="group"></span>
       <span id="focus-face" class="group"></span>
       <span class="group actions">
+        <button id="focus-toggle" type="button" aria-controls="focus-lines"></button>
         <button id="focus-current" type="button">지금 단</button>
         <button id="focus-prev" type="button" aria-label="이전 단 보기">‹</button>
         <button id="focus-next" type="button" aria-label="다음 단 보기">›</button>
@@ -506,6 +508,8 @@ let hovered = null;  // 마우스를 올린 행 id
 let focusId = null;  // 아래 패널에 크게 보여 줄 행 id (null이면 다음에 뜰 행)
 let columns = [];    // 차트별 세로 칸선 x좌표
 let pageData = null; // 현재 페이지 픽셀 (줄바꿈 위치 판단용)
+const PANEL = 'knit-panel'; // 아래 창을 닫아 둔 상태 (기기별)
+let panelOpen = localStorage.getItem(PANEL) !== 'closed';
 const openRanges = new Set(); // 메뉴에서 '5단씩 체크'를 펼친 구간
 let uid = Date.now();
 const newId = () => 'r' + (uid++).toString(36);
@@ -1240,21 +1244,34 @@ function renderFocus(chart, info) {
     scrollToRow(currentRow(chart), true);
   };
 
+  const toggle = $('focus-toggle');
+  toggle.textContent = panelOpen ? '닫기 ▾' : '열기 ▴';
+  toggle.setAttribute('aria-expanded', panelOpen);
+  toggle.onclick = () => {
+    panelOpen = !panelOpen;
+    localStorage.setItem(PANEL, panelOpen ? 'open' : 'closed');
+    render();
+    scrollToNext(false);
+  };
+
   const box = $('focus-lines');
   box.replaceChildren();
+  box.hidden = !panelOpen;
+  if (!panelOpen) return;
   const labelWidth = 62;
   const room = Math.max(160, box.clientWidth - labelWidth);
   const pad = (row.y1 - row.y0) * 0.2; // 위아래 행을 살짝 보여 위치를 알 수 있게
-  // 모든 줄이 스크롤 없이 보이도록: 패널은 화면 절반까지 늘리고, 그래도 넘치면 칸을 줄입니다.
-  const available = Math.max(60, Math.min(window.innerHeight * 0.52,
+  // 열려 있으면 현재 단이 화면의 중심: 화면의 약 40~60%를 씁니다.
+  const height = Math.max(60, Math.min(window.innerHeight * 0.62 - $('focus-head').offsetHeight,
     window.innerHeight - document.querySelector('header').offsetHeight - $('focus-head').offsetHeight - 170));
-  box.style.maxHeight = available + 'px';
   let scale, lines;
-  for (let cell = 24; cell >= 11; cell--) { // 한 칸의 화면 크기(px)
+  for (let cell = 56; cell >= 11; cell--) { // 한 칸의 화면 크기(px): 모든 줄이 들어가는 가장 큰 값
     scale = cell / chart.pitch;
     lines = wrapRow(chart, row, room / scale, dir === '←');
-    if (lines.length * ((row.y1 - row.y0 + pad * 2) * scale + 3) <= available) break;
+    if (lines.length * ((row.y1 - row.y0 + pad * 2) * scale + 3) <= height) break;
   }
+  const needed = lines.length * ((row.y1 - row.y0 + pad * 2) * scale + 3) + 16;
+  box.style.height = Math.min(height, Math.max(needed, window.innerHeight * 0.38)) + 'px';
   const ratio = window.devicePixelRatio || 1;
   const image = $('page-image');
   lines.forEach(line => {
@@ -1635,7 +1652,7 @@ $('page-next').onclick = () => run(() => showPdfPage(source.page + 1));
 $('page-find').onclick = () => { closeMenu(); run(() => findChartPage(source.page % source.pdf.numPages + 1)); };
 $('mode-check').onclick = () => setMode('check');
 let resizing = null;
-window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state) render(); }, 150); });
+window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state) { render(); scrollToNext(false); } }, 150); });
 function zoomBy(factor) {
   const box = $('viewer');
   const cx = (box.scrollLeft + box.clientWidth / 2) / state.zoom, cy = (box.scrollTop + box.clientHeight / 2) / state.zoom;
